@@ -15,6 +15,7 @@ board = get_initial_board()
 font = pygame.font.SysFont("SF-Pro-Rounded-Heavy", 60)
 ui_font = pygame.font.SysFont("SF-Pro-Rounded-SemiBold", 30)
 small_ui_font = pygame.font.SysFont("SF-Pro-Rounded-SemiBold", 20)
+coord_font = pygame.font.SysFont("SF-Pro-Rounded-SemiBold", 14)
 
 def get_square_name(row, col):
     file_letter = chr(97 + col)
@@ -47,7 +48,7 @@ def get_disambiguation(board, start_row, start_col, end_row, end_col, piece, mov
     else:
         return f"{chr(97 + same_col)}{8 - same_row}"
 
-def draw_game(screen, board, selected_square, current_turn, moved_pieces, en_passant_target):
+def draw_game(screen, board, selected_square, current_turn, moved_pieces, en_passant_target, last_move):
     in_check = is_in_check(board, current_turn)
     king_pos = find_king(board, current_turn)
 
@@ -61,7 +62,6 @@ def draw_game(screen, board, selected_square, current_turn, moved_pieces, en_pas
 
     for row in range(BOARD_SIZE):
         for col in range(BOARD_SIZE):
-            is_capture_target = False
             if (row + col) % 2 == 0:
                 color = LIGHT_COLOR
             else:
@@ -81,47 +81,63 @@ def draw_game(screen, board, selected_square, current_turn, moved_pieces, en_pas
 
                 if is_valid_move:
                     if board[row][col] is None:
-                        pygame.draw.circle(screen, (100, 255, 100),
-                                           (x + SQUARE_SIZE // 2, y + SQUARE_SIZE // 2), 15)
+                        dot_rect = green_dot_surface.get_rect(center=(x + SQUARE_SIZE // 2, y + SQUARE_SIZE // 2))
+                        screen.blit(green_dot_surface, dot_rect)
                     else:
                         capture_targets.append((row, col))
 
+            if last_move is not None:
+                lr1, lc1, lr2, lc2 = last_move
+                if (row, col) == (lr1, lc1) or (row, col) == (lr2, lc2):
+                    highlight = pygame.Surface((SQUARE_SIZE, SQUARE_SIZE), pygame.SRCALPHA)
+                    highlight.fill((255, 255, 100, 80))
+                    screen.blit(highlight, (x, y))
+
     if in_check and king_pos is not None:
         king_row, king_col = king_pos
+        cache_key = (king_pos, tuple(sorted(attackers)))
 
-        king_cx = king_col * SQUARE_SIZE + SQUARE_SIZE // 2 + BOARD_OFFSET_X
-        king_cy = king_row * SQUARE_SIZE + SQUARE_SIZE // 2
+        if cache_key not in attack_line_cache:
+            scale = 2
+            board_pixels = BOARD_SIZE * SQUARE_SIZE
+            big_surf = pygame.Surface((board_pixels * scale, board_pixels * scale), pygame.SRCALPHA)
 
-        for atk_row, atk_col in attackers:
-            atk_cx = atk_col * SQUARE_SIZE + SQUARE_SIZE // 2 + BOARD_OFFSET_X
-            atk_cy = atk_row * SQUARE_SIZE + SQUARE_SIZE // 2
+            big_surf.fill((255, 150, 150, 0))
 
-            distance = math.hypot(king_cx - atk_cx, king_cy - atk_cy)
+            king_cx_big = (king_col * SQUARE_SIZE + SQUARE_SIZE // 2) * scale
+            king_cy_big = (king_row * SQUARE_SIZE + SQUARE_SIZE // 2) * scale
 
-            steps = int(distance)
-            if steps == 0:
-                continue
+            for atk_row, atk_col in attackers:
+                atk_cx_big = (atk_col * SQUARE_SIZE + SQUARE_SIZE // 2) * scale
+                atk_cy_big = (atk_row * SQUARE_SIZE + SQUARE_SIZE // 2) * scale
 
-            for i in range(steps):
-                x1 = atk_cx + (king_cx - atk_cx) * (i / steps)
-                y1 = atk_cy + (king_cy - atk_cy) * (i / steps)
+                distance = math.hypot(king_cx_big - atk_cx_big, king_cy_big - atk_cy_big)
+                steps = int(distance)
+                if steps == 0:
+                    continue
 
-                x2 = atk_cx + (king_cx - atk_cx) * ((i + 1) / steps)
-                y2 = atk_cy + (king_cy - atk_cy) * ((i + 1) / steps)
+                for i in range(steps):
+                    t = i / steps
+                    x1 = atk_cx_big + (king_cx_big - atk_cx_big) * t
+                    y1 = atk_cy_big + (king_cy_big - atk_cy_big) * t
+                    x2 = atk_cx_big + (king_cx_big - atk_cx_big) * (t + 1 / steps)
+                    y2 = atk_cy_big + (king_cy_big - atk_cy_big) * (t + 1 / steps)
 
-                t = i / steps
-                r = 255
-                g = int(150 - (150 * t))
-                b = int(150 - (150 * t))
+                    r = 255
+                    g = int(150 - 150 * t)
+                    b = int(150 - 150 * t)
+                    pygame.draw.line(big_surf, (r, g, b), (x1, y1), (x2, y2), 5 * scale)
 
-                pygame.draw.line(screen, (r, g, b), (x1, y1), (x2, y2), 5)
+            attack_line_cache[cache_key] = pygame.transform.smoothscale(big_surf, (board_pixels, board_pixels))
+
+        screen.blit(attack_line_cache[cache_key], (BOARD_OFFSET_X, 0))
 
     for row in range(BOARD_SIZE):
         for col in range(BOARD_SIZE):
             piece = board[row][col]
+            x = col * SQUARE_SIZE + BOARD_OFFSET_X
+            y = row * SQUARE_SIZE
             if piece is not None:
-                x = col * SQUARE_SIZE + BOARD_OFFSET_X
-                y = row * SQUARE_SIZE
                 center_x = x + SQUARE_SIZE // 2
                 center_y = y + SQUARE_SIZE // 2
                 radius = (SQUARE_SIZE // 2) - 5
@@ -135,38 +151,69 @@ def draw_game(screen, board, selected_square, current_turn, moved_pieces, en_pas
                     outline_color = (255, 255, 255)
                     text_color = (255, 255, 255)
 
-                outline_width = 6
+                outline_width = 9
 
                 if (row, col) in attackers:
                     outline_color = (255, 150, 150)
-                    outline_width = 8
+                    outline_width = 12
 
                 if (row, col) in capture_targets:
                     outline_color = (255, 215, 0)
-                    outline_width = 8
+                    outline_width = 12
 
                 if in_check and king_pos == (row, col):
                     outline_color = (255, 0, 0)
-                    outline_width = 8
+                    outline_width = 12
 
                 if selected_square == (row, col):
                     outline_color = (100, 255, 100)
-                    outline_width = 8
+                    outline_width = 12
 
-                pygame.draw.circle(screen, fill_color, (center_x, center_y), radius)
-                pygame.draw.circle(screen, outline_color, (center_x, center_y), radius, outline_width)
+                cache_key = (fill_color, outline_color, outline_width)
+                if cache_key not in circle_cache:
+                    scale = 12
+                    big_size = SQUARE_SIZE * scale
+                    big_surf = pygame.Surface((big_size, big_size), pygame.SRCALPHA)
+
+                    big_surf.fill((outline_color[0], outline_color[1], outline_color[2], 0))
+
+                    big_center = big_size // 2
+                    big_radius = radius * scale
+                    big_wigth = outline_width * scale
+
+                    pygame.draw.circle(big_surf, fill_color, (big_center, big_center), big_radius)
+                    pygame.draw.circle(big_surf, outline_color, (big_center, big_center), big_radius, big_wigth)
+
+                    circle_cache[cache_key] = pygame.transform.smoothscale(big_surf, (SQUARE_SIZE, SQUARE_SIZE))
+
+                screen.blit(circle_cache[cache_key], (x, y))
 
                 text_surface = font.render(piece.upper(), True, text_color)
                 text_rect = text_surface.get_rect(center=(center_x, center_y))
                 screen.blit(text_surface, text_rect)
 
+            if (row + col) % 2 == 0:
+                coord_color = DARK_COLOR
+            else:
+                coord_color = LIGHT_COLOR
+
+            if row == 7:
+                file_letter = chr(97 + col)
+                letter_surf = coord_font.render(file_letter, True, coord_color)
+                screen.blit(letter_surf, (x + SQUARE_SIZE - 16, y + SQUARE_SIZE - 18))
+
+            if col == 0:
+                rank_number = str(8 - row)
+                number_surf = coord_font.render(rank_number, True, coord_color)
+                screen.blit(number_surf, (x + 4, y + 2))
+
 def handle_click(board, row, col, selected_square, current_turn, promotion_pending,
-                 moved_pieces, en_passant_target, move_history, captured_pieces):
+                 moved_pieces, en_passant_target, move_history, captured_pieces, last_move):
     if promotion_pending is not None:
-        return selected_square, current_turn, promotion_pending, en_passant_target
+        return selected_square, current_turn, promotion_pending, en_passant_target, last_move
 
     if row < 0 or row >= BOARD_SIZE or col < 0 or col >= BOARD_SIZE:
-        return selected_square, current_turn, promotion_pending, en_passant_target
+        return selected_square, current_turn, promotion_pending, en_passant_target, last_move
 
     if selected_square is not None:
         start_row, start_col = selected_square
@@ -197,6 +244,7 @@ def handle_click(board, row, col, selected_square, current_turn, promotion_pendi
                 board[row][col] = piece_to_move
                 board[start_row][start_col] = None
                 moved_pieces.add((start_row, start_col))
+                last_move = (start_row, start_col, row, col)
 
                 piece_letter = piece_to_move.upper()
                 end_name = get_square_name(row, col)
@@ -253,7 +301,20 @@ def handle_click(board, row, col, selected_square, current_turn, promotion_pendi
             if (current_turn == "w" and piece.isupper()) or (current_turn == "b" and piece.islower()):
                 selected_square = (row, col)
 
-    return selected_square, current_turn, promotion_pending, en_passant_target
+    return selected_square, current_turn, promotion_pending, en_passant_target, last_move
+
+def make_green_dot():
+    radius = 15
+    padding = 4
+    size = radius * 2 + padding * 2
+    scale = 6
+    big_size = size * scale
+    big_surf = pygame.Surface((big_size, big_size), pygame.SRCALPHA)
+    big_surf.fill((100, 255, 100, 0))
+    pygame.draw.circle(big_surf, (100, 255, 100), (big_size // 2, big_size // 2), radius * scale)
+    return pygame.transform.smoothscale(big_surf, (size, size))
+
+green_dot_surface = make_green_dot()
 
 running = True
 selected_square = None
@@ -263,6 +324,11 @@ moved_pieces = set()
 en_passant_target = None
 move_history = []
 captured_pieces = []
+last_move = None
+has_moves = True
+in_check = False
+circle_cache = {}
+attack_line_cache = {}
 
 while running:
     for event in pygame.event.get():
@@ -284,6 +350,8 @@ while running:
                     en_passant_target = None
                     move_history.clear()
                     captured_pieces.clear()
+                    last_move = None
+                    attack_line_cache.clear()
                 elif promotion_pending is not None:
                     promo_rects = {
                         "Q": pygame.Rect(1020, 200, 160, 50),
@@ -306,12 +374,12 @@ while running:
                             promotion_pending = None
                             current_turn = "b" if current_turn == "w" else "w"
                             break
-                elif BOARD_OFFSET_X <= mouse_x < BOARD_OFFSET_X + 800:
+                elif BOARD_OFFSET_X <= mouse_x < BOARD_OFFSET_X + 800 and has_moves:
                     col = (mouse_x - BOARD_OFFSET_X) // SQUARE_SIZE
                     row = mouse_y // SQUARE_SIZE
-                    selected_square, current_turn, promotion_pending, en_passant_target = handle_click(
+                    selected_square, current_turn, promotion_pending, en_passant_target, last_move = handle_click(
                         board, row, col, selected_square, current_turn, promotion_pending, moved_pieces,
-                        en_passant_target, move_history, captured_pieces
+                        en_passant_target, move_history, captured_pieces, last_move
                     )
 
     screen.fill((0, 0, 0))
@@ -319,7 +387,7 @@ while running:
     pygame.draw.rect(screen, (40, 40, 40), (0, 0, 200, 800))
     pygame.draw.rect(screen, (40, 40, 40), (1000, 0, 200, 800))
 
-    draw_game(screen, board, selected_square, current_turn, moved_pieces, en_passant_target)
+    draw_game(screen, board, selected_square, current_turn, moved_pieces, en_passant_target, last_move)
 
     if current_turn == "w":
         turn_text = "Ход: Белые"
@@ -336,22 +404,6 @@ while running:
 
     has_moves = has_any_legal_moves(board, current_turn, moved_pieces, en_passant_target)
     in_check = is_in_check(board, current_turn)
-
-    color_name = "Белым" if current_turn == "w" else "Черным"
-
-    if not has_moves:
-        if in_check:
-            check_text = f"Мат {color_name}"
-            check_color = (255, 50, 50)
-        else:
-            check_text = f"Пат! Ничья"
-            check_color = (255, 255, 0)
-    elif in_check:
-        check_text = f"Шах {color_name}"
-        check_color = (255, 50, 50)
-
-    check_surface = ui_font.render(check_text, True, check_color)
-    screen.blit(check_surface, (1020, 100))
 
     button_rect = pygame.Rect(1020, 700, 160, 50)
     pygame.draw.rect(screen, (60, 60, 60), button_rect)
@@ -438,6 +490,35 @@ while running:
         if x_off > 180:
             x_off = 10
             y_off += 20
+
+    if not has_moves:
+        overlay = pygame.Surface((BOARD_SIZE * SQUARE_SIZE, BOARD_SIZE * SQUARE_SIZE), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 150))
+        screen.blit(overlay, (BOARD_OFFSET_X, 0))
+
+        banner_rect = pygame.Rect(350, 320, 500, 160)
+        pygame.draw.rect(screen, (30, 30, 30), banner_rect, border_radius=12)
+        pygame.draw.rect(screen, (255, 255, 255), banner_rect, 3, border_radius=12)
+
+        big_title_font = pygame.font.SysFont("SF-Pro-Rounded-Heavy", 56)
+
+        if in_check:
+            winner = "Черные" if current_turn == "w" else "Белые"
+            title = "МАТ!"
+            subtitle = f"Победа: {winner}"
+            title_color = (255, 60, 60)
+        else:
+            title = "ПАТ"
+            subtitle = "Ничья"
+            title_color = (255, 255, 100)
+
+        title_surf = big_title_font.render(title, True, title_color)
+        title_rect = title_surf.get_rect(center=(banner_rect.centerx, banner_rect.centery - 30))
+        screen.blit(title_surf, title_rect)
+
+        sub_surf = ui_font.render(subtitle, True, (255, 255, 255))
+        sub_rect = sub_surf.get_rect(center=(banner_rect.centerx, banner_rect.centery + 40))
+        screen.blit(sub_surf, sub_rect)
 
     pygame.display.flip()
 
