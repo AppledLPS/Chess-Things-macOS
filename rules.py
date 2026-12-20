@@ -57,7 +57,7 @@ def is_valid_bishop_move(board, start_row, start_col, end_row, end_col, piece):
     current_row = start_row + row_step
     current_col = start_col + col_step
 
-    while current_row != end_row and current_col != end_col:
+    while current_row != end_row or current_col != end_col:
         if board[current_row][current_col] is not None:
             return False
         current_row += row_step

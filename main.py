@@ -1,9 +1,12 @@
 import pygame
 import math
 
+from sympy import false
+
 from settings import *
 from rules import *
 from board import get_initial_board
+from menu import MENU_BUTTONS, draw_menu
 
 pygame.init()
 
@@ -13,7 +16,9 @@ pygame.display.set_caption("Chess Things")
 board = get_initial_board()
 
 font = pygame.font.SysFont("SF-Pro-Rounded-Heavy", 60)
+font_hover = pygame.font.SysFont("SF-Pro-Rounded-Heavy", 64)
 ui_font = pygame.font.SysFont("SF-Pro-Rounded-SemiBold", 30)
+ui_font_hover = pygame.font.SysFont("SF-Pro-Rounded-SemiBold", 31)
 small_ui_font = pygame.font.SysFont("SF-Pro-Rounded-SemiBold", 20)
 coord_font = pygame.font.SysFont("SF-Pro-Rounded-SemiBold", 14)
 
@@ -46,7 +51,7 @@ def get_disambiguation(board, start_row, start_col, end_row, end_col, piece, mov
     elif not same_row:
         return str(8 - start_row)
     else:
-        return f"{chr(97 + same_col)}{8 - same_row}"
+        return f"{chr(97 + start_col)}{8 - start_row}"
 
 def draw_game(screen, board, selected_square, current_turn, moved_pieces, en_passant_target, last_move):
     in_check = is_in_check(board, current_turn)
@@ -59,6 +64,11 @@ def draw_game(screen, board, selected_square, current_turn, moved_pieces, en_pas
         attackers = get_attackers(board, king_row, king_col, enemy_color)
 
     capture_targets = []
+
+    mouse_pos = pygame.mouse.get_pos()
+    hovered_cell = None
+    if BOARD_OFFSET_X <= mouse_pos[0] < BOARD_OFFSET_X + BOARD_SIZE * SQUARE_SIZE and 0 <= mouse_pos[1] < BOARD_SIZE * SQUARE_SIZE:
+        hovered_cell = (mouse_pos[1] // SQUARE_SIZE, (mouse_pos[0] - BOARD_OFFSET_X) // SQUARE_SIZE)
 
     for row in range(BOARD_SIZE):
         for col in range(BOARD_SIZE):
@@ -140,7 +150,16 @@ def draw_game(screen, board, selected_square, current_turn, moved_pieces, en_pas
             if piece is not None:
                 center_x = x + SQUARE_SIZE // 2
                 center_y = y + SQUARE_SIZE // 2
-                radius = (SQUARE_SIZE // 2) - 5
+                is_hovered = (
+                    hovered_cell == (row, col)
+                    and selected_square is None
+                    and ((current_turn == "w" and piece.isupper()) or (current_turn == "b" and piece.islower()))
+                )
+
+                if is_hovered:
+                    radius = (SQUARE_SIZE // 2) - 3
+                else:
+                    radius = (SQUARE_SIZE // 2) - 5
 
                 if piece.isupper():
                     fill_color = (255, 255, 255)
@@ -169,7 +188,7 @@ def draw_game(screen, board, selected_square, current_turn, moved_pieces, en_pas
                     outline_color = (100, 255, 100)
                     outline_width = 12
 
-                cache_key = (fill_color, outline_color, outline_width)
+                cache_key = (fill_color, outline_color, outline_width, radius)
                 if cache_key not in circle_cache:
                     scale = 12
                     big_size = SQUARE_SIZE * scale
@@ -188,7 +207,8 @@ def draw_game(screen, board, selected_square, current_turn, moved_pieces, en_pas
 
                 screen.blit(circle_cache[cache_key], (x, y))
 
-                text_surface = font.render(piece.upper(), True, text_color)
+                text_font = font_hover if is_hovered else font
+                text_surface = text_font.render(piece.upper(), True, text_color)
                 text_rect = text_surface.get_rect(center=(center_x, center_y))
                 screen.blit(text_surface, text_rect)
 
@@ -329,6 +349,8 @@ has_moves = True
 in_check = False
 circle_cache = {}
 attack_line_cache = {}
+last_board_fingerprint = None
+game_state = "menu"
 
 while running:
     for event in pygame.event.get():
@@ -339,7 +361,29 @@ while running:
             if event.button == 1:
                 mouse_x, mouse_y = event.pos
 
+                if game_state == "menu":
+                    if MENU_BUTTONS["play"].collidepoint(mouse_x, mouse_y):
+                        board = get_initial_board()
+                        selected_square = None
+                        current_turn = "w"
+                        promotion_pending = None
+                        moved_pieces.clear()
+                        en_passant_target = None
+                        move_history.clear()
+                        captured_pieces.clear()
+                        last_move = None
+                        attack_line_cache.clear()
+                        game_state = "game"
+                    elif MENU_BUTTONS["quit"].collidepoint(mouse_x, mouse_y):
+                        running = false
+                    continue
+
                 button_rect = pygame.Rect(1020, 700, 160, 50)
+
+                menu_button_rect = pygame.Rect(1020, 640, 160, 50)
+                if menu_button_rect.collidepoint(mouse_x, mouse_y):
+                    game_state = "menu"
+                    continue
 
                 if button_rect.collidepoint(mouse_x, mouse_y):
                     board = get_initial_board()
@@ -382,6 +426,11 @@ while running:
                         en_passant_target, move_history, captured_pieces, last_move
                     )
 
+    if game_state == "menu":
+        draw_menu(screen)
+        pygame.display.flip()
+        continue
+
     screen.fill((0, 0, 0))
 
     pygame.draw.rect(screen, (40, 40, 40), (0, 0, 200, 800))
@@ -402,15 +451,45 @@ while running:
     check_text = ""
     check_color = (255, 50, 50)
 
-    has_moves = has_any_legal_moves(board, current_turn, moved_pieces, en_passant_target)
-    in_check = is_in_check(board, current_turn)
+    current_fingerprint = tuple(tuple(row) for row in board)
+    if current_fingerprint != last_board_fingerprint:
+        has_moves = has_any_legal_moves(board, current_turn, moved_pieces, en_passant_target)
+        in_check = is_in_check(board, current_turn)
+        last_board_fingerprint = current_fingerprint
+
+    mouse_pos = pygame.mouse.get_pos()
+
+    menu_button_rect = pygame.Rect(1020, 640, 160, 50)
+    menu_hovered = menu_button_rect.collidepoint(mouse_pos)
+
+    if menu_hovered:
+        menu_bg, menu_border = (40, 40, 40), (255, 255, 255)
+        menu_draw_rect = menu_button_rect.inflate(6, 6)
+    else:
+        menu_bg, menu_border = (60, 60, 60), (200, 200, 200)
+        menu_draw_rect = menu_button_rect
+    pygame.draw.rect(screen, menu_bg, menu_draw_rect)
+    pygame.draw.rect(screen, menu_border, menu_draw_rect, 2)
+
+    menu_font_to_use = ui_font_hover if menu_hovered else ui_font
+    menu_btn_text = menu_font_to_use.render("В меню", True, (255, 255, 255))
+    menu_btn_text_rect = menu_btn_text.get_rect(center=menu_draw_rect.center)
+    screen.blit(menu_btn_text, menu_btn_text_rect)
 
     button_rect = pygame.Rect(1020, 700, 160, 50)
-    pygame.draw.rect(screen, (60, 60, 60), button_rect)
-    pygame.draw.rect(screen, (200, 200, 200), button_rect, 2)
+    new_hovered = button_rect.collidepoint(mouse_pos)
+    if new_hovered:
+        btn_bg, btn_border = (40, 40, 40), (255, 255, 255)
+        btn_draw_rect = button_rect.inflate(6, 6)
+    else:
+        btn_bg, btn_border = (60, 60, 60), (200, 200, 200)
+        btn_draw_rect = button_rect
+    pygame.draw.rect(screen, btn_bg, btn_draw_rect)
+    pygame.draw.rect(screen, btn_border, btn_draw_rect, 2)
 
-    btn_text = ui_font.render("Новая игра", True, (255, 255, 255))
-    btn_text_rect = btn_text.get_rect(center=button_rect.center)
+    btn_font_to_use = ui_font_hover if new_hovered else ui_font
+    btn_text = btn_font_to_use.render("Новая игрa", True, (255, 255, 255))
+    btn_text_rect = btn_text.get_rect(center=btn_draw_rect.center)
     screen.blit(btn_text, btn_text_rect)
 
     if promotion_pending is not None:
@@ -425,10 +504,18 @@ while running:
         }
 
         for text, rect in promo_rects.items():
-            pygame.draw.rect(screen, (60, 60, 60), rect)
-            pygame.draw.rect(screen, (255, 255, 255), rect, 2)
-            t_surf = ui_font.render(text, True, (255, 255, 255))
-            t_rect = t_surf.get_rect(center=rect.center)
+            hovered = rect.collidepoint(mouse_pos)
+            if hovered:
+                promo_bg, promo_border = (90, 90, 90), (255, 255, 255)
+                promo_draw_rect = rect.inflate(6, 6)
+            else:
+                promo_bg, promo_border = (60, 60, 60), (255, 255, 255)
+                promo_draw_rect = rect
+            pygame.draw.rect(screen, promo_bg, promo_draw_rect)
+            pygame.draw.rect(screen, promo_border, promo_draw_rect, 2)
+            promo_font = ui_font_hover if hovered else ui_font
+            t_surf = promo_font.render(text, True, (255, 255, 255))
+            t_rect = t_surf.get_rect(center=promo_draw_rect.center)
             screen.blit(t_surf, t_rect)
 
     history_title = ui_font.render("История:", True, (255, 255, 255))
