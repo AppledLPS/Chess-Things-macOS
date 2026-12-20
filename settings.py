@@ -9,3 +9,13 @@ DARK_COLOR = (181, 136, 99)
 
 PANEL_COLOR = (40, 40, 40)
 UI_TEXT_COLOR = (255, 255, 255)
+
+def lerp(a, b, t):
+    return a + (b - a) * t
+
+def lerp_color(c1, c2, t):
+    return (
+        int(c1[0] + (c2[0] - c1[0]) * t),
+        int(c1[1] + (c2[1] - c1[1]) * t),
+        int(c1[2] + (c2[2] - c1[2]) * t),
+    )
