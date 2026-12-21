@@ -5,8 +5,11 @@ from fonts import heavy, semibold
 from settings import *
 from rules import *
 from board import get_initial_board
-from menu import MENU_BUTTONS, draw_menu, MENU_BG, update_particles, draw_particles, TITLE_COLOR
+from menu import MENU_BUTTONS, draw_menu, MENU_BG, update_particles, draw_particles, TITLE_COLOR, set_particle_palette
 from settings_screen import DEFAULT_SETTINGS, BOARD_THEMES, draw_setting, handle_settings_click
+from figures_screen import draw_figures, handle_figures_click
+from locales import piece_letter, t
+from storage import load_settings, save_settings
 
 pygame.init()
 
@@ -16,6 +19,7 @@ pygame.display.set_caption("Chess Things")
 board = get_initial_board()
 
 figure_fonts = [heavy(60 + i) for i in range(5)]
+figure_fonts_short = [heavy(44 + i) for i in range(5)]
 ui_font = semibold(30)
 ui_font_hover = semibold(31)
 small_ui_font = semibold(20)
@@ -217,8 +221,12 @@ def draw_game(
                 screen.blit(circle_cache[cache_key], (x + pull_x, y + pull_y))
 
                 font_idx = int(round(progress * 4))
-                text_font = figure_fonts[font_idx]
-                text_surface = text_font.render(piece.upper(), True, text_color)
+                piece_text = piece_letter(piece, settings["piece_style"])
+                if len(piece_text) > 1:
+                    text_font = figure_fonts_short[font_idx]
+                else:
+                    text_font = figure_fonts[font_idx]
+                text_surface = text_font.render(piece_text, True, text_color)
                 text_rect = text_surface.get_rect(center=(center_x + pull_x, center_y + pull_y))
                 screen.blit(text_surface, text_rect)
 
@@ -387,7 +395,8 @@ game_state = "menu"
 clock = pygame.time.Clock()
 game_button_progress = {}
 figure_hover_progress = {}
-settings = DEFAULT_SETTINGS.copy()
+settings = load_settings()
+figures_selected_index = 0
 
 while running:
     clock.tick(60)
@@ -418,9 +427,17 @@ while running:
                         running = False
                     elif MENU_BUTTONS["settings"].collidepoint(mouse_x, mouse_y):
                         game_state = "settings"
+                    elif MENU_BUTTONS["figures"].collidepoint(mouse_x, mouse_y):
+                        game_state = "figures"
                     continue
                 if game_state == "settings":
                     if handle_settings_click(event.pos, settings) == "back":
+                        game_state = "menu"
+                    save_settings(settings)
+                    continue
+                if game_state == "figures":
+                    action, figures_selected_index = handle_figures_click(event.pos, figures_selected_index)
+                    if action == "back":
                         game_state = "menu"
                     continue
 
@@ -474,13 +491,21 @@ while running:
                         en_passant_target, move_history, captured_pieces, last_move
                     )
 
+    theme = BOARD_THEMES[settings["board_theme"]]
+    set_particle_palette(theme["light"], theme["dark"])
+
     if game_state == "menu":
-        draw_menu(screen)
+        draw_menu(screen, settings)
         pygame.display.flip()
         continue
 
     if game_state == "settings":
         draw_setting(screen, settings)
+        pygame.display.flip()
+        continue
+
+    if game_state == "figures":
+        draw_figures(screen, settings, figures_selected_index)
         pygame.display.flip()
         continue
 
@@ -491,18 +516,19 @@ while running:
 
     draw_game(screen, board, selected_square, current_turn, moved_pieces, en_passant_target, last_move, settings)
 
+    lang = settings["ui_language"]
     if current_turn == "w":
-        turn_text = "Ход: Белые"
+        turn_text = t("game_turn_white", lang)
         turn_color = (45, 42, 38)
     else:
-        turn_text = "Ход: Черные"
+        turn_text = t("game_turn_black", lang)
         turn_color = (130, 125, 120)
 
     text_surface = ui_font.render(turn_text, True, turn_color)
     screen.blit(text_surface, (1020, 50))
 
     if in_check and has_moves:
-        check_surface = ui_font.render("Шах!", True, (200, 30, 30))
+        check_surface = ui_font.render(t("game_check", lang), True, (200, 30, 30))
         screen.blit(check_surface, (1020, 100))
 
     current_fingerprint = tuple(tuple(row) for row in board)
@@ -532,7 +558,7 @@ while running:
     pygame.draw.rect(screen, menu_border, menu_draw_rect, 2)
 
     menu_font_to_use = ui_font_hover if menu_hovered else ui_font
-    menu_btn_text = menu_font_to_use.render("В меню", True, (255, 255, 255))
+    menu_btn_text = menu_font_to_use.render(t("game_menu_btn", lang), True, (255, 255, 255))
     menu_btn_text_rect = menu_btn_text.get_rect(center=menu_draw_rect.center)
     screen.blit(menu_btn_text, menu_btn_text_rect)
 
@@ -555,24 +581,24 @@ while running:
     pygame.draw.rect(screen, btn_border, btn_draw_rect, 2)
 
     btn_font_to_use = ui_font_hover if new_hovered else ui_font
-    btn_text = btn_font_to_use.render("Новая игра", True, (255, 255, 255))
+    btn_text = btn_font_to_use.render(t("game_new_game_btn", lang), True, (255, 255, 255))
     btn_text_rect = btn_text.get_rect(center=btn_draw_rect.center)
     screen.blit(btn_text, btn_text_rect)
 
     if promotion_pending is not None:
-        promo_title = small_ui_font.render("Выбор фигуры:", True, (150, 95, 20))
+        promo_title = small_ui_font.render(t("game_promotion_title", lang), True, (150, 95, 20))
         screen.blit(promo_title, (1020, 150))
 
         promo_rects = {
-            "Ферзь": pygame.Rect(1020, 200, 160, 50),
-            "Ладья": pygame.Rect(1020, 270, 160, 50),
-            "Слон": pygame.Rect(1020, 340, 160, 50),
-            "Конь": pygame.Rect(1020, 410, 160, 50)
+            "Q": pygame.Rect(1020, 200, 160, 50),
+            "R": pygame.Rect(1020, 270, 160, 50),
+            "B": pygame.Rect(1020, 340, 160, 50),
+            "N": pygame.Rect(1020, 410, 160, 50)
         }
 
-        for text, rect in promo_rects.items():
+        for piece_type, rect in promo_rects.items():
             hovered = rect.collidepoint(mouse_pos)
-            progress = _get_progress(f"promo_{text}", hovered)
+            progress = _get_progress(f"promo_{piece_type}", hovered)
 
             promo_bg = lerp_color((60, 60, 60), (90, 90, 90), progress)
             promo_border = (255, 255, 255)
@@ -588,11 +614,11 @@ while running:
             pygame.draw.rect(screen, promo_bg, promo_draw_rect)
             pygame.draw.rect(screen, promo_border, promo_draw_rect, 2)
             promo_font = ui_font_hover if hovered else ui_font
-            t_surf = promo_font.render(text, True, (255, 255, 255))
+            t_surf = promo_font.render(t(f"game_promo_{piece_type}", lang), True, (255, 255, 255))
             t_rect = t_surf.get_rect(center=promo_draw_rect.center)
             screen.blit(t_surf, t_rect)
 
-    history_title = ui_font.render("История:", True, TITLE_COLOR)
+    history_title = ui_font.render(t("game_history", lang), True, TITLE_COLOR)
     screen.blit(history_title, (10, 20))
 
     recent_moves = move_history[-16:] if len(move_history) > 16 else move_history
@@ -609,22 +635,15 @@ while running:
         screen.blit(text_surface, (10, y_offset))
         y_offset += 30
 
-    piece_values = {
-        "P": 1,
-        "N": 3,
-        "B": 3,
-        "R": 5,
-        "Q": 9,
-        "K": 0
-    }
-    white_score = sum(piece_values.get(p.upper(), 0) for p in captured_pieces if p.islower())
-    black_score = sum(piece_values.get(p.upper(), 0) for p in captured_pieces if p.isupper())
 
-    score_text = "Перевес: 0"
+    white_score = sum(PIECE_VALUES.get(p.upper(), 0) for p in captured_pieces if p.islower())
+    black_score = sum(PIECE_VALUES.get(p.upper(), 0) for p in captured_pieces if p.isupper())
+
+    score_text = t("game_score_equal", lang)
     if white_score > black_score:
-        score_text = f"Перевес: +{white_score - black_score} (Белые)"
+        score_text = t("game_score_white", lang).format(n=white_score - black_score)
     elif black_score > white_score:
-        score_text = f"Перевес: +{black_score - white_score} (Черные)"
+        score_text = t("game_score_black", lang).format(n=black_score - white_score)
 
     score_surface = small_ui_font.render(score_text, True, (150, 95, 20))
     screen.blit(score_surface, (10, 580))
@@ -635,22 +654,24 @@ while running:
     x_off = 10
     y_off = 620
     for p in white_captured:
-        surf = small_ui_font.render(p.upper(), True, (120, 100, 85))
-        screen.blit(surf, (x_off, y_off))
-        x_off += 20
-        if x_off > 180:
+        text = piece_letter(p, settings["piece_style"])
+        surf = small_ui_font.render(text, True, (120, 100, 85))
+        if x_off + surf.get_width() > 180:
             x_off = 10
-            y_off += 20
+            y_off += 24
+        screen.blit(surf, (x_off, y_off))
+        x_off += surf.get_width() + 6
 
     x_off = 10
-    y_off = 660
+    y_off = max(660, y_off + 30)
     for p in black_captured:
-        surf = small_ui_font.render(p.upper(), True, (45, 42, 38))
-        screen.blit(surf, (x_off, y_off))
-        x_off += 20
-        if x_off > 180:
+        text = piece_letter(p, settings["piece_style"])
+        surf = small_ui_font.render(text, True, (45, 42, 38))
+        if x_off + surf.get_width() > 180:
             x_off = 10
-            y_off += 20
+            y_off += 24
+        screen.blit(surf, (x_off, y_off))
+        x_off += surf.get_width() + 6
 
     if not has_moves:
         overlay = pygame.Surface((BOARD_SIZE * SQUARE_SIZE, BOARD_SIZE * SQUARE_SIZE), pygame.SRCALPHA)
@@ -661,16 +682,16 @@ while running:
         pygame.draw.rect(screen, (30, 30, 30), banner_rect, border_radius=12)
         pygame.draw.rect(screen, (255, 255, 255), banner_rect, 3, border_radius=12)
 
-        big_title_font = pygame.font.SysFont("SF-Pro-Rounded-Heavy", 56)
+        big_title_font = heavy(56)
 
         if in_check:
-            winner = "Черные" if current_turn == "w" else "Белые"
-            title = "МАТ!"
-            subtitle = f"Победа: {winner}"
+            winner = "b" if current_turn == "w" else "w"
+            title = t("game_mate", lang)
+            subtitle = t("game_win_white", lang) if winner == "w" else t("game_win_black", lang)
             title_color = (255, 60, 60)
         else:
-            title = "ПАТ"
-            subtitle = "Ничья"
+            title = t("game_stalemate", lang)
+            subtitle = t("game_draw", lang)
             title_color = (255, 255, 100)
 
         title_surf = big_title_font.render(title, True, title_color)

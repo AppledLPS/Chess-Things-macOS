@@ -3,6 +3,7 @@ import pygame
 
 from settings import WINDOW_WIDTH, WINDOW_HEIGHT, lerp, lerp_color
 from fonts import heavy, semibold
+from locales import t
 
 MENU_BUTTONS = {
     "play": pygame.Rect(350, 320, 500, 60),
@@ -12,15 +13,7 @@ MENU_BUTTONS = {
     "quit": pygame.Rect(350, 640, 500, 60)
 }
 
-ACTIVE_BUTTONS = ("play", "settings", "quit")
-
-LABELS = {
-    "play": "Игра на одном компьютере",
-    "bot": "Игра с ботом",
-    "figures": "Библиотека фигур",
-    "settings": "Настройки",
-    "quit": "Выход"
-}
+ACTIVE_BUTTONS = ("play", "figures", "settings", "quit")
 
 MENU_BG = (245, 243, 238)
 TITLE_COLOR = (45, 42, 38)
@@ -91,6 +84,30 @@ def draw_particles(screen):
         rect = surf.get_rect(center=(int(p["x"]), int(p["y"])))
         screen.blit(surf, rect)
 
+def _generate_palette(light_color, dark_color):
+    darker = (
+        int(dark_color[0] * 0.7),
+        int(dark_color[1] * 0.7),
+        int(dark_color[2] * 0.7),
+    )
+    return [
+        darker,
+        dark_color,
+        lerp_color(dark_color, light_color, 0.4),
+        lerp_color(dark_color, light_color, 0.75),
+    ]
+
+def set_particle_palette(light_color, dark_color):
+    global PARTICLE_COLORS
+    new_palette = _generate_palette(light_color, dark_color)
+    if new_palette == PARTICLE_COLORS:
+        return
+    PARTICLE_COLORS = new_palette
+    _particles_cache.clear()
+    if _particles is not None:
+        for p in _particles:
+            p["color"] = random.choice(PARTICLE_COLORS)
+
 _fonts = None
 _button_progress = {}
 
@@ -103,7 +120,8 @@ def _get_fonts():
         _fonts = (title_font, menu_font, menu_hover_font)
     return _fonts
 
-def draw_menu(screen):
+def draw_menu(screen, settings):
+    lang = settings["ui_language"]
     screen.fill(MENU_BG)
 
     if _particles is None:
@@ -151,6 +169,6 @@ def draw_menu(screen):
         pygame.draw.rect(screen, border, draw_rect, 2, border_radius=10)
 
         font_to_use = menu_hover_font if is_hovered else menu_font
-        surf = font_to_use.render(LABELS[key], True, text_color)
+        surf = font_to_use.render(t(f"menu_{key}", lang), True, text_color)
         trect = surf.get_rect(center=draw_rect.center)
         screen.blit(surf, trect)
